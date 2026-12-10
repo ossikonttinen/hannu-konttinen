@@ -198,6 +198,25 @@ function cell(v){
   }
   return v;
 }
+// Tekstinä kirjoitettu aika ("desember 1988", "joulukuu 1988", "1988") → likimääräinen päivämäärä järjestystä varten
+const MON_RX = [/^(tam|jan)/,/^(hel|feb)/,/^(maa|mar)/,/^(huh|apr)/,/^(tou|mai|may)/,/^(kes|jun)/,/^(hei|jul)/,/^(elo|aug)/,/^(syy|sep)/,/^(lok|okt|oct)/,/^(mar|nov)/,/^(jou|des|dec)/];
+function textDate(v, end){
+  const t = String(v).toLowerCase(), y = t.match(/(1[89]|20)\d\d/); if (!y) return null;
+  const w = t.replace(y[0], '').trim().split(/[\s.,–-]+/).filter(Boolean)[0] || '';
+  let m = w ? MON_RX.findIndex((rx, i) => rx.test(w) && !(i === 2 && /^marr/.test(w))) : -1;
+  if (/^marr/.test(w)) m = 10;
+  if (m < 0) return end ? new Date(+y[0], 11, 31) : new Date(+y[0], 0, 1);
+  return end ? new Date(+y[0], m + 1, 0) : new Date(+y[0], m, 1);
+}
+function fixDates(rows){
+  rows.forEach(r => ['Alkaa', 'Päättyy', 'Päivämäärä'].forEach(k => {
+    const v = r[k];
+    if (v instanceof Date || v === '' || v == null) return;
+    r[k + ' teksti'] = String(v);
+    r[k] = textDate(v, k === 'Päättyy') || '';
+  }));
+  return rows;
+}
 function objs(head, rows){
   return rows.map(r => { const o = {}; head.forEach((h, i) => { if (h) o[h.trim()] = cell(r[i]); }); return o; });
 }
@@ -205,14 +224,23 @@ async function loadTab(name){
   const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?headers=1&sheet=${encodeURIComponent(name)}&tqx=responseHandler:{cb}&_=${Date.now()}`;
   const d = await jsonp(url);
   if (d.status === 'error') throw new Error(name);
-  const head = d.table.cols.map(c => c.label);
-  return objs(head, d.table.rows.map(r => (r.c || []).map(c => c ? c.v : null)));
+  const cols = d.table.cols, head = cols.map(c => c.label);
+  // Päivämääräsarake voi tulla numerona (sarjanumero) tai tekstinä; muutetaan päivämääräksi
+  const isDateCol = c => c.type === 'date' || c.type === 'datetime' || (c.type === 'number' && /[dy]/i.test(c.pattern || ''));
+  return objs(head, d.table.rows.map(r => (r.c || []).map((c, i) => {
+    if (!c) return null;
+    if (typeof c.v === 'number' && cols[i] && isDateCol(cols[i])){
+      const m = String(c.f || '').match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      return m ? new Date(+m[3], +m[2]-1, +m[1]) : (c.f || String(c.v));
+    }
+    return c.v;
+  })));
 }
 async function load(){
-  if (window.EMBED){ for (const k of TABS){ const a = EMBED[k] || [[]]; D[k] = objs(a[0], a.slice(1)); } return; }
+  if (window.EMBED){ for (const k of TABS){ const a = EMBED[k] || [[]]; D[k] = fixDates(objs(a[0], a.slice(1))); } return; }
   let fails = 0;
   const res = await Promise.all(TABS.map(n => loadTab(n).catch(() => { fails++; return []; })));
-  TABS.forEach((n, i) => D[n] = res[i]);
+  TABS.forEach((n, i) => D[n] = fixDates(res[i]));
   if (fails === TABS.length || !(D.Valikko||[]).length) throw new Error('nodata');
   const script = set('Kuvaskripti');
   if (/^https:\/\/script\.google/.test(script)){
@@ -245,6 +273,8 @@ function img(v, w){
 function fmtDate(d){ return L === 'en' ? `${d.getDate()} ${MONTHS.en[d.getMonth()]} ${d.getFullYear()}` : `${d.getDate()}.${d.getMonth()+1}.${d.getFullYear()}`; }
 function range(r){
   const txt = tr(r, 'Aika'); if (txt) return txt;
+  const a = r['Alkaa teksti'], b = r['Päättyy teksti'];
+  if (a) return b && b !== a ? `${a}–${b}` : a;
   const s = r.Alkaa, e = r['Päättyy'] instanceof Date ? r['Päättyy'] : null;
   if (!(s instanceof Date)) return '';
   if (!e) return fmtDate(s);
@@ -365,7 +395,9 @@ function render(){
   $('#logo').textContent = name;
   $('#nav').innerHTML = menu().map(r => `<a href="#${r.Sivu === 'Uutiset' ? '' : slug(menuName(r.Sivu))}"${r.Sivu === cur ? ' aria-current="page"' : ''}>${esc(menuName(r.Sivu))}</a>`).join('');
   document.querySelectorAll('#lang button').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === L));
-  const v = cur === 'Uutiset' ? vHome() : cur === 'Näyttelyt' ? vEx() : cur === 'Minusta' ? vAbout() : WORK_TABS.includes(cur) ? vWorks(cur) : vHome();
+  let v;
+  try { v = cur === 'Uutiset' ? vHome() : cur === 'Näyttelyt' ? vEx() : cur === 'Minusta' ? vAbout() : WORK_TABS.includes(cur) ? vWorks(cur) : vHome(); }
+  catch (err){ console.error(err); v = `<section class="band"><h1>${esc(menuName(cur))}</h1><p class="state">${t('empty')}</p></section>`; }
   $('#main').innerHTML = v;
   document.title = cur === 'Uutiset' ? name : `${menuName(cur)} – ${name}`;
   $('#foot').innerHTML = `© ${new Date().getFullYear()} ${esc(name)}${set('Ateljee') ? ' · ' + esc(set('Ateljee')) : ''}`;
