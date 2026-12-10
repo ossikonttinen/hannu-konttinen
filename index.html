@@ -205,14 +205,20 @@ function textDate(v, end){
   const w = t.replace(y[0], '').trim().split(/[\s.,–-]+/).filter(Boolean)[0] || '';
   let m = w ? MON_RX.findIndex((rx, i) => rx.test(w) && !(i === 2 && /^marr/.test(w))) : -1;
   if (/^marr/.test(w)) m = 10;
+  if (m < 0) m = ({kev: 2, vår: 2, var: 2, spr: 2, kes: 5, som: 5, sum: 5, syk: 8, høs: 8, hos: 8, aut: 8, fal: 8, tal: 11, vin: 11})[w.slice(0, 3)] ?? -1;
   if (m < 0) return end ? new Date(+y[0], 11, 31) : new Date(+y[0], 0, 1);
   return end ? new Date(+y[0], m + 1, 0) : new Date(+y[0], m, 1);
 }
 function fixDates(rows){
+  // Sheetsin piilosarakkeet "Alkaa teksti" / "Päättyy teksti" (TO_TEXT) säilyttävät myös tekstinä kirjoitetut ajat
   rows.forEach(r => ['Alkaa', 'Päättyy', 'Päivämäärä'].forEach(k => {
-    const v = r[k];
-    if (v instanceof Date || v === '' || v == null) return;
-    r[k + ' teksti'] = String(v);
+    const raw = r[k + ' teksti']; delete r[k + ' teksti'];
+    const v = (raw != null && raw !== '') ? raw : r[k];
+    if (v instanceof Date){ r[k] = v; return; }
+    if (v === '' || v == null){ r[k] = ''; return; }
+    const m = String(v).trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (m){ r[k] = new Date(+m[3], +m[2]-1, +m[1]); return; }
+    r['_t' + k] = String(v).trim();
     r[k] = textDate(v, k === 'Päättyy') || '';
   }));
   return rows;
@@ -273,7 +279,7 @@ function img(v, w){
 function fmtDate(d){ return L === 'en' ? `${d.getDate()} ${MONTHS.en[d.getMonth()]} ${d.getFullYear()}` : `${d.getDate()}.${d.getMonth()+1}.${d.getFullYear()}`; }
 function range(r){
   const txt = tr(r, 'Aika'); if (txt) return txt;
-  const a = r['Alkaa teksti'], b = r['Päättyy teksti'];
+  const a = r['_tAlkaa'], b = r['_tPäättyy'];
   if (a) return b && b !== a ? `${a}–${b}` : a;
   const s = r.Alkaa, e = r['Päättyy'] instanceof Date ? r['Päättyy'] : null;
   if (!(s instanceof Date)) return '';
